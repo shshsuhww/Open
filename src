@@ -1,0 +1,446 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { User } from 'lucide-react';
+
+const LondonGame = () => {
+  const canvasRef = useRef(null);
+  const [gameState, setGameState] = useState({
+    playerColor: '#ff0000',
+    inVehicle: false,
+    showCustomization: false
+  });
+
+  // Farbe in einem Ref halten, damit das Canvas-Game auch nach State-Updates
+  // immer die aktuelle Farbe bekommt, ohne die Game-Schleife neu zu starten
+  const playerColorRef = useRef(gameState.playerColor);
+
+  useEffect(() => {
+    playerColorRef.current = gameState.playerColor;
+  }, [gameState.playerColor]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+
+    // --- Game State (nur innerhalb des Canvas, nicht React) ---
+    let player = {
+      x: 400,
+      y: 300,
+      z: 0,
+      rotation: 0,
+      speed: 0,
+      color: playerColorRef.current
+    };
+
+    let vehicle = {
+      x: 500,
+      y: 200,
+      rotation: 0,
+      speed: 0
+    };
+
+    let camera = {
+      x: 0,
+      y: 0,
+      zoom: 1,
+      distance: 150
+    };
+
+    let buildings = [];
+    let roads = [];
+
+    // London-ähnliche Stadt generieren
+    const createCity = () => {
+      // Straßenraster
+      for (let i = -1000; i < 1000; i += 200) {
+        roads.push({ x: i, y: -1000, width: 40, height: 2000, horizontal: false });
+        roads.push({ x: -1000, y: i, width: 2000, height: 40, horizontal: true });
+      }
+
+      // Gebäude
+      for (let i = 0; i < 50; i++) {
+        const bx = Math.random() * 2000 - 1000;
+        const by = Math.random() * 2000 - 1000;
+
+        const onRoad = roads.some(
+          (r) =>
+            (r.horizontal && Math.abs(by - r.y) < 50) ||
+            (!r.horizontal && Math.abs(bx - r.x) < 50)
+        );
+
+        if (!onRoad) {
+          buildings.push({
+            x: bx,
+            y: by,
+            width: 60 + Math.random() * 40,
+            height: 60 + Math.random() * 40,
+            floors: Math.floor(Math.random() * 8) + 3,
+            color: `hsl(${Math.random() * 30 + 20}, 20%, ${Math.random() * 20 + 40}%)`
+          });
+        }
+      }
+
+      // Simple „Landmarks“
+      buildings.push({
+        x: -300,
+        y: -200,
+        width: 80,
+        height: 80,
+        floors: 15,
+        color: '#8b7355',
+        name: 'Big Ben'
+      });
+
+      buildings.push({
+        x: 200,
+        y: -300,
+        width: 120,
+        height: 60,
+        floors: 8,
+        color: '#6b8e23',
+        name: 'London Eye'
+      });
+    };
+
+    createCity();
+
+    const keys = {};
+    let animationFrameId;
+
+    const handleKeyDown = (e) => {
+      const key = e.key.toLowerCase();
+      keys[key] = true;
+
+      if (key === 'e' && !gameState.inVehicle) {
+        const dist = Math.hypot(player.x - vehicle.x, player.y - vehicle.y);
+        if (dist < 80) {
+          setGameState((prev) => ({ ...prev, inVehicle: true }));
+        }
+      }
+
+      if (key === 'q' && gameState.inVehicle) {
+        setGameState((prev) => ({ ...prev, inVehicle: false }));
+        player.x = vehicle.x + Math.cos(vehicle.rotation) * 60;
+        player.y = vehicle.y + Math.sin(vehicle.rotation) * 60;
+      }
+
+      if (key === 'c') {
+        setGameState((prev) => ({ ...prev, showCustomization: !prev.showCustomization }));
+      }
+    };
+
+    const handleKeyUp = (e) => {
+      keys[e.key.toLowerCase()] = false;
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+
+    const updatePlayer = () => {
+      // Farbe in jedem Frame aktualisieren
+      player.color = playerColorRef.current;
+
+      if (gameState.inVehicle) {
+        // Fahrzeug-Steuerung
+        if (keys['arrowup'] || keys['w']) {
+          vehicle.speed = Math.min(vehicle.speed + 0.3, 8);
+        } else if (keys['arrowdown'] || keys['s']) {
+          vehicle.speed = Math.max(vehicle.speed - 0.3, -4);
+        } else {
+          vehicle.speed *= 0.95;
+        }
+
+        if (Math.abs(vehicle.speed) > 0.5) {
+          if (keys['arrowleft'] || keys['a']) {
+            vehicle.rotation -= 0.04;
+          }
+          if (keys['arrowright'] || keys['d']) {
+            vehicle.rotation += 0.04;
+          }
+        }
+
+        vehicle.x += Math.cos(vehicle.rotation) * vehicle.speed;
+        vehicle.y += Math.sin(vehicle.rotation) * vehicle.speed;
+
+        player.x = vehicle.x;
+        player.y = vehicle.y;
+        player.rotation = vehicle.rotation;
+      } else {
+        // Laufen
+        let moveX = 0;
+        let moveY = 0;
+
+        if (keys['arrowup'] || keys['w']) moveY = -3;
+        if (keys['arrowdown'] || keys['s']) moveY = 3;
+        if (keys['arrowleft'] || keys['a']) moveX = -3;
+        if (keys['arrowright'] || keys['d']) moveX = 3;
+
+        if (moveX !== 0 || moveY !== 0) {
+          player.rotation = Math.atan2(moveY, moveX);
+          player.x += moveX;
+          player.y += moveY;
+        }
+      }
+    };
+
+    const updateCamera = () => {
+      const targetX = player.x - Math.cos(player.rotation) * camera.distance;
+      const targetY = player.y - Math.sin(player.rotation) * camera.distance;
+
+      camera.x += (targetX - camera.x) * 0.1;
+      camera.y += (targetY - camera.y) * 0.1;
+    };
+
+    const drawBuilding = (building) => {
+      const screenX = canvas.width / 2 + (building.x - camera.x) * camera.zoom;
+      const screenY = canvas.height / 2 + (building.y - camera.y) * camera.zoom;
+      const w = building.width * camera.zoom;
+      const h = building.height * camera.zoom;
+      const heightOffset = building.floors * 5 * camera.zoom;
+
+      // Schatten
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
+      ctx.fillRect(screenX + 5, screenY + 5, w, h);
+
+      // Gebäude
+      ctx.fillStyle = building.color;
+      ctx.fillRect(screenX, screenY - heightOffset, w, h);
+
+      // Dach
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+      ctx.fillRect(screenX, screenY - heightOffset, w, 10);
+
+      // Fenster
+      ctx.fillStyle = 'rgba(255, 255, 200, 0.6)';
+      for (let i = 0; i < building.floors; i++) {
+        for (let j = 0; j < 3; j++) {
+          if (Math.random() > 0.3) {
+            const wx = screenX + 10 + j * (w / 4);
+            const wy = screenY - heightOffset + 15 + i * 20;
+            ctx.fillRect(wx, wy, 8, 10);
+          }
+        }
+      }
+    };
+
+    const drawRoad = (road) => {
+      const screenX = canvas.width / 2 + (road.x - camera.x) * camera.zoom;
+      const screenY = canvas.height / 2 + (road.y - camera.y) * camera.zoom;
+      const w = road.width * camera.zoom;
+      const h = road.height * camera.zoom;
+
+      ctx.fillStyle = '#444';
+      ctx.fillRect(screenX, screenY, w, h);
+
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([10, 10]);
+
+      if (road.horizontal) {
+        ctx.beginPath();
+        ctx.moveTo(screenX, screenY + h / 2);
+        ctx.lineTo(screenX + w, screenY + h / 2);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(screenX + w / 2, screenY);
+        ctx.lineTo(screenX + w / 2, screenY + h);
+        ctx.stroke();
+      }
+
+      ctx.setLineDash([]);
+    };
+
+    const drawVehicle = () => {
+      const screenX = canvas.width / 2 + (vehicle.x - camera.x) * camera.zoom;
+      const screenY = canvas.height / 2 + (vehicle.y - camera.y) * camera.zoom;
+
+      ctx.save();
+      ctx.translate(screenX, screenY);
+      ctx.rotate(vehicle.rotation);
+
+      // Schatten
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+      ctx.fillRect(-25, -15, 50, 30);
+
+      // Karosserie
+      ctx.fillStyle = '#e74c3c';
+      ctx.fillRect(-25, -12, 50, 24);
+
+      // Fenster
+      ctx.fillStyle = '#34495e';
+      ctx.fillRect(-15, -8, 15, 16);
+      ctx.fillRect(5, -8, 10, 16);
+
+      // Reifen
+      ctx.fillStyle = '#2c3e50';
+      ctx.fillRect(-20, -15, 8, 4);
+      ctx.fillRect(-20, 11, 8, 4);
+      ctx.fillRect(12, -15, 8, 4);
+      ctx.fillRect(12, 11, 8, 4);
+
+      ctx.restore();
+    };
+
+    const drawPlayer = () => {
+      const screenX = canvas.width / 2 + (player.x - camera.x) * camera.zoom;
+      const screenY = canvas.height / 2 + (player.y - camera.y) * camera.zoom;
+
+      ctx.save();
+      ctx.translate(screenX, screenY);
+      ctx.rotate(player.rotation);
+
+      // Schatten
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 12, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Körper
+      ctx.fillStyle = player.color;
+      ctx.fillRect(-8, -12, 16, 20);
+
+      // Kopf
+      ctx.fillStyle = '#ffdbac';
+      ctx.beginPath();
+      ctx.arc(0, -18, 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Pfeil nach vorne
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.moveTo(10, 0);
+      ctx.lineTo(6, -3);
+      ctx.lineTo(6, 3);
+      ctx.fill();
+
+      ctx.restore();
+    };
+
+    const draw = () => {
+      ctx.fillStyle = '#87ceeb';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Straßen
+      roads.forEach(drawRoad);
+
+      // Gebäude nach Entfernung sortieren
+      const sortedBuildings = [...buildings].sort((a, b) => {
+        const distA = Math.hypot(a.x - player.x, a.y - player.y);
+        const distB = Math.hypot(b.x - player.x, b.y - player.y);
+        return distB - distA;
+      });
+
+      sortedBuildings.forEach(drawBuilding);
+
+      if (!gameState.inVehicle) {
+        drawVehicle();
+      }
+
+      drawPlayer();
+
+      if (gameState.inVehicle) {
+        drawVehicle();
+      }
+
+      // HUD
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+      ctx.fillRect(10, 10, 250, gameState.inVehicle ? 140 : 120);
+
+      ctx.fillStyle = '#fff';
+      ctx.font = '16px Arial';
+      ctx.fillText('Steuerung:', 20, 35);
+      ctx.font = '14px Arial';
+      ctx.fillText('WASD / Pfeiltasten: Bewegen', 20, 60);
+      ctx.fillText('E: Auto einsteigen', 20, 80);
+      ctx.fillText('Q: Auto verlassen', 20, 100);
+      ctx.fillText('C: Aussehen ändern', 20, 120);
+
+      if (gameState.inVehicle) {
+        ctx.fillText(`Geschwindigkeit: ${Math.abs(vehicle.speed).toFixed(1)}`, 20, 140);
+      }
+
+      // Einsteige-Hinweis
+      if (!gameState.inVehicle) {
+        const dist = Math.hypot(player.x - vehicle.x, player.y - vehicle.y);
+        if (dist < 80) {
+          ctx.fillStyle = '#2ecc71';
+          ctx.font = 'bold 20px Arial';
+          ctx.fillText('[E] Auto einsteigen', canvas.width / 2 - 90, canvas.height - 50);
+        }
+      }
+    };
+
+    const gameLoop = () => {
+      updatePlayer();
+      updateCamera();
+      draw();
+      animationFrameId = requestAnimationFrame(gameLoop);
+    };
+
+    gameLoop();
+
+    // Cleanup
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      cancelAnimationFrame(animationFrameId);
+    };
+  }, [gameState.inVehicle, gameState.showCustomization]); // Farbe läuft über Ref
+
+  const colors = [
+    '#ff0000',
+    '#00ff00',
+    '#0000ff',
+    '#ffff00',
+    '#ff00ff',
+    '#00ffff',
+    '#ffffff',
+    '#000000'
+  ];
+
+  return (
+    <div className="w-full h-screen bg-gray-900 flex flex-col items-center justify-center relative">
+      <canvas
+        ref={canvasRef}
+        width={1200}
+        height={700}
+        className="border-4 border-gray-700 rounded-lg"
+      />
+
+      {gameState.showCustomization && (
+        <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 bg-gray-800 p-6 rounded-lg shadow-2xl border-2 border-gray-600">
+          <h2 className="text-white text-2xl mb-4 flex items-center gap-2">
+            <User size={24} />
+            Charakter anpassen
+          </h2>
+          <div className="grid grid-cols-4 gap-3 mb-4">
+            {colors.map((color) => (
+              <button
+                key={color}
+                onClick={() => setGameState((prev) => ({ ...prev, playerColor: color }))}
+                className={`w-12 h-12 rounded-full border-4 transition-transform hover:scale-110 ${
+                  gameState.playerColor === color ? 'border-white scale-110' : 'border-gray-600'
+                }`}
+                style={{ backgroundColor: color }}
+              />
+            ))}
+          </div>
+          <button
+            onClick={() => setGameState((prev) => ({ ...prev, showCustomization: false }))}
+            className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 px-4 rounded transition-colors"
+          >
+            Fertig
+          </button>
+        </div>
+      )}
+
+      <div className="absolute bottom-4 left-4 bg-gray-800 text-white p-4 rounded-lg border-2 border-gray-600">
+        <h3 className="font-bold mb-2">London Open World</h3>
+        <p className="text-sm">Erkunde die Stadt und fahre mit dem Auto!</p>
+      </div>
+    </div>
+  );
+};
+
+export default LondonGame;
